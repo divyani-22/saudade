@@ -18,6 +18,7 @@ DEFAULT_WORLD_WIDTH = 1200
 DEFAULT_WORLD_HEIGHT = 800
 INTERIOR_WIDTH = 760
 INTERIOR_HEIGHT = 460
+DOOR_SPAWN_OFFSET = 32
 
 
 @dataclass(frozen=True)
@@ -269,7 +270,72 @@ def validate_world_structure(spec: Any) -> List[ValidationIssue]:
                 )
             )
 
+        issues.extend(_validate_interior(venue.get("interior"), f"{loc}.interior"))
+
     return issues
+
+
+def sync_door_geometry(venue: Dict[str, Any]) -> None:
+    """Recompute doorX, doorY and spawnOutside from the venue AABB and doorSide (in place)."""
+    side = venue.get("doorSide", "south")
+    x, y, w, h = venue["x"], venue["y"], venue["w"], venue["h"]
+    if side == "north":
+        venue["doorX"] = x + w // 2
+        venue["doorY"] = y
+        venue["spawnOutside"] = {"x": venue["doorX"], "y": y - DOOR_SPAWN_OFFSET}
+    elif side == "east":
+        venue["doorX"] = x + w
+        venue["doorY"] = y + h // 2
+        venue["spawnOutside"] = {"x": x + w + DOOR_SPAWN_OFFSET, "y": venue["doorY"]}
+    elif side == "west":
+        venue["doorX"] = x
+        venue["doorY"] = y + h // 2
+        venue["spawnOutside"] = {"x": x - DOOR_SPAWN_OFFSET, "y": venue["doorY"]}
+    else:
+        venue["doorSide"] = "south"
+        venue["doorX"] = x + w // 2
+        venue["doorY"] = y + h
+        venue["spawnOutside"] = {"x": venue["doorX"], "y": y + h + DOOR_SPAWN_OFFSET}
+
+
+def _validate_interior(interior: Any, loc: str) -> List[ValidationIssue]:
+    """Validate optional interior layout geometry so the verifier never sees malformed rects."""
+    if interior is None:
+        return []
+
+    def issue(where: str, message: str) -> ValidationIssue:
+        return ValidationIssue(
+            severity="error",
+            code="SCHEMA_INVALID_INTERIOR",
+            category="schema",
+            message=message,
+            location=where,
+        )
+
+    if not isinstance(interior, dict):
+        return [issue(loc, "interior must be an object.")]
+
+    issues: List[ValidationIssue] = []
+    for rect_key in ("counter", "keepsakeSpot"):
+        if rect_key in interior and not _is_rect(interior[rect_key]):
+            issues.append(issue(f"{loc}.{rect_key}", f"interior.{rect_key} must define numeric 'x', 'y', 'w', 'h'."))
+    if "entryMat" in interior and not _is_point(interior["entryMat"]):
+        issues.append(issue(f"{loc}.entryMat", "interior.entryMat must define numeric 'x' and 'y'."))
+
+    obstacles = interior.get("obstacles", [])
+    if not isinstance(obstacles, list):
+        issues.append(issue(f"{loc}.obstacles", "interior.obstacles must be a list."))
+    else:
+        for idx, obs in enumerate(obstacles):
+            if not _is_rect(obs):
+                issues.append(
+                    issue(f"{loc}.obstacles[{idx}]", "Each interior obstacle must define numeric 'x', 'y', 'w', 'h'.")
+                )
+    return issues
+
+
+def _is_rect(obj: Any) -> bool:
+    return _is_point(obj) and all(isinstance(obj.get(k), (int, float)) and obj.get(k) > 0 for k in ("w", "h"))
 
 
 def _is_point(obj: Any) -> bool:

@@ -17,6 +17,7 @@ from .guardrails import check_memory_safety
 from .schema import (
     INTERIOR_HEIGHT,
     INTERIOR_WIDTH,
+    DOOR_SPAWN_OFFSET,
     ValidationIssue,
     validate_world_structure,
 )
@@ -24,6 +25,8 @@ from .schema import (
 PLAYER_RADIUS = 13
 MIN_BUILDING_GAP = 40
 OVERWORLD_CELL = 20
+DOOR_EDGE_TOLERANCE = 2
+MAX_DOOR_SPAWN_DISTANCE = DOOR_SPAWN_OFFSET * 2
 INTERIOR_CELL = 20
 
 
@@ -139,6 +142,35 @@ def _bfs_reachable(
     return visited, results
 
 
+def _door_alignment_problem(venue: Dict[str, Any]) -> Optional[str]:
+    """Return why the door/spawnOutside are detached from the venue, or None if aligned."""
+    x, y, w, h = venue["x"], venue["y"], venue["w"], venue["h"]
+    dx, dy = venue["doorX"], venue["doorY"]
+    so = venue["spawnOutside"]
+    tol = DOOR_EDGE_TOLERANCE
+    side = venue["doorSide"]
+
+    on_edge = {
+        "north": abs(dy - y) <= tol and x <= dx <= x + w,
+        "south": abs(dy - (y + h)) <= tol and x <= dx <= x + w,
+        "west": abs(dx - x) <= tol and y <= dy <= y + h,
+        "east": abs(dx - (x + w)) <= tol and y <= dy <= y + h,
+    }[side]
+    if not on_edge:
+        return f"door ({dx},{dy}) is not on the {side} wall of the venue"
+
+    outside = {
+        "north": so["y"] < y,
+        "south": so["y"] > y + h,
+        "west": so["x"] < x,
+        "east": so["x"] > x + w,
+    }[side]
+    dist_sq = (so["x"] - dx) ** 2 + (so["y"] - dy) ** 2
+    if not outside or dist_sq > MAX_DOOR_SPAWN_DISTANCE ** 2:
+        return f"spawnOutside ({so['x']},{so['y']}) is not just outside the {side} door"
+    return None
+
+
 def _verify_venue_interior(venue: Dict[str, Any]) -> List[ValidationIssue]:
     issues: List[ValidationIssue] = []
     vid = venue["id"]
@@ -203,6 +235,26 @@ def _verify_venue_interior(venue: Dict[str, Any]) -> List[ValidationIssue]:
     return issues
 
 
+def _collect_world_text(spec: Dict[str, Any]) -> List[str]:
+    """Gather every human-authored string that ends up in the exported game.
+
+    HITL edits can change any of these, so all of them must pass the safety guardrail,
+    not only the fields produced by elicitation.
+    """
+    texts: List[str] = [spec["title"], spec["sourceSummary"]]
+    for v in spec["venues"]:
+        memory = v["memory"]
+        texts.extend([v["name"], v["proprietor"], v["greeting"], memory["title"], memory["caption"], memory["keepsake"]])
+    for cue in spec.get("imageCues") or []:
+        if not isinstance(cue, dict):
+            continue
+        texts.extend(str(cue.get(k) or "") for k in ("caption", "locationHint"))
+        tags = cue.get("tags") or []
+        if isinstance(tags, list):
+            texts.extend(str(t) for t in tags)
+    return [t for t in texts if t]
+
+
 def verify_world_spec(spec: Dict[str, Any]) -> VerificationReport:
     """Run full schema, safety, bounds, collision, and BFS playability verification."""
     issues = validate_world_structure(spec)
@@ -210,10 +262,7 @@ def verify_world_spec(spec: Dict[str, Any]) -> VerificationReport:
         return VerificationReport(passed=False, issues=issues, reachable_venues=[])
 
     # 1. Emotional safety checks across all embedded world text
-    text_fields = [spec["title"], spec["sourceSummary"]]
-    for v in spec["venues"]:
-        text_fields.extend([v["name"], v["greeting"], v["memory"]["title"], v["memory"]["caption"]])
-    safety = check_memory_safety(" ".join(text_fields))
+    safety = check_memory_safety(" ".join(_collect_world_text(spec)))
     if not safety.allowed:
         issues.append(
             ValidationIssue(
@@ -275,6 +324,18 @@ def verify_world_spec(spec: Dict[str, Any]) -> VerificationReport:
     for idx, v in enumerate(venues):
         vid = v["id"]
         so = v["spawnOutside"]
+        misalignment = _door_alignment_problem(v)
+        if misalignment:
+            issues.append(
+                ValidationIssue(
+                    severity="error",
+                    code="DOOR_MISALIGNED",
+                    category="spatial",
+                    message=f"Venue '{vid}': {misalignment}.",
+                    location=f"venues[{idx}]",
+                    details={"venue_id": vid},
+                )
+            )
         if not _is_overworld_pos_valid(so["x"], so["y"], width, height, venues):
             issues.append(
                 ValidationIssue(
