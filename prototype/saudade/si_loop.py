@@ -201,8 +201,9 @@ def run_si_loop(initial_spec: Dict[str, Any], *, max_iterations: int = 8) -> SIL
                 trace=trace,
             )
 
-        # Safety or non-repairable schema errors stop the spatial repair loop cleanly.
-        if any(code in ("SAFETY_VIOLATION", "SCHEMA_INVALID_ROOT", "SCHEMA_EMPTY_VENUES") for code in issue_codes):
+        # Safety violations and schema errors cannot be fixed by spatial repair: stop cleanly.
+        # (The repair step assumes a structurally valid spec and would crash on e.g. missing bounds.)
+        if any(i.code == "SAFETY_VIOLATION" or i.category == "schema" for i in report.errors()):
             trace.append(
                 LoopIterationRecord(
                     iteration=step,

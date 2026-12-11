@@ -90,6 +90,27 @@ class VerifierAndSILoopTests(unittest.TestCase):
         self.assertEqual(res.iterations_used, 1)
         self.assertIn("SAFETY_VIOLATION", [i.code for i in res.final_report.errors()])
 
+    def test_si_loop_halts_cleanly_on_schema_errors_instead_of_crashing(self) -> None:
+        spec = elicit_world_from_memory("Sunny seaside boardwalk with ice cream.")
+
+        missing_bounds = copy.deepcopy(spec)
+        del missing_bounds["bounds"]
+        malformed_interior = copy.deepcopy(spec)
+        malformed_interior["venues"][0]["interior"]["counter"] = {"x": 10}
+        bad_obstacle = copy.deepcopy(spec)
+        bad_obstacle["venues"][1]["interior"]["obstacles"].append({"id": "stool", "x": 5})
+
+        for broken, expected in (
+            (missing_bounds, "SCHEMA_INVALID_BOUNDS"),
+            (malformed_interior, "SCHEMA_INVALID_INTERIOR"),
+            (bad_obstacle, "SCHEMA_INVALID_INTERIOR"),
+        ):
+            res = run_si_loop(broken)
+            self.assertFalse(res.converged)
+            self.assertEqual(res.iterations_used, 1)
+            self.assertEqual(res.trace[-1].actions_taken, ["halted_non_spatial_violation"])
+            self.assertIn(expected, [i.code for i in res.final_report.errors()])
+
 
 if __name__ == "__main__":
     unittest.main()

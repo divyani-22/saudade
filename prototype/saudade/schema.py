@@ -269,7 +269,49 @@ def validate_world_structure(spec: Any) -> List[ValidationIssue]:
                 )
             )
 
+        issues.extend(_validate_interior(venue.get("interior"), f"{loc}.interior"))
+
     return issues
+
+
+def _validate_interior(interior: Any, loc: str) -> List[ValidationIssue]:
+    """Validate optional interior layout geometry so the verifier never sees malformed rects."""
+    if interior is None:
+        return []
+
+    def issue(where: str, message: str) -> ValidationIssue:
+        return ValidationIssue(
+            severity="error",
+            code="SCHEMA_INVALID_INTERIOR",
+            category="schema",
+            message=message,
+            location=where,
+        )
+
+    if not isinstance(interior, dict):
+        return [issue(loc, "interior must be an object.")]
+
+    issues: List[ValidationIssue] = []
+    for rect_key in ("counter", "keepsakeSpot"):
+        if rect_key in interior and not _is_rect(interior[rect_key]):
+            issues.append(issue(f"{loc}.{rect_key}", f"interior.{rect_key} must define numeric 'x', 'y', 'w', 'h'."))
+    if "entryMat" in interior and not _is_point(interior["entryMat"]):
+        issues.append(issue(f"{loc}.entryMat", "interior.entryMat must define numeric 'x' and 'y'."))
+
+    obstacles = interior.get("obstacles", [])
+    if not isinstance(obstacles, list):
+        issues.append(issue(f"{loc}.obstacles", "interior.obstacles must be a list."))
+    else:
+        for idx, obs in enumerate(obstacles):
+            if not _is_rect(obs):
+                issues.append(
+                    issue(f"{loc}.obstacles[{idx}]", "Each interior obstacle must define numeric 'x', 'y', 'w', 'h'.")
+                )
+    return issues
+
+
+def _is_rect(obj: Any) -> bool:
+    return _is_point(obj) and all(isinstance(obj.get(k), (int, float)) and obj.get(k) > 0 for k in ("w", "h"))
 
 
 def _is_point(obj: Any) -> bool:
