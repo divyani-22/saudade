@@ -18,6 +18,7 @@ DEFAULT_WORLD_WIDTH = 1200
 DEFAULT_WORLD_HEIGHT = 800
 INTERIOR_WIDTH = 760
 INTERIOR_HEIGHT = 460
+DOOR_SPAWN_OFFSET = 32
 
 
 @dataclass(frozen=True)
@@ -272,6 +273,29 @@ def validate_world_structure(spec: Any) -> List[ValidationIssue]:
         issues.extend(_validate_interior(venue.get("interior"), f"{loc}.interior"))
 
     return issues
+
+
+def sync_door_geometry(venue: Dict[str, Any]) -> None:
+    """Recompute doorX, doorY and spawnOutside from the venue AABB and doorSide (in place)."""
+    side = venue.get("doorSide", "south")
+    x, y, w, h = venue["x"], venue["y"], venue["w"], venue["h"]
+    if side == "north":
+        venue["doorX"] = x + w // 2
+        venue["doorY"] = y
+        venue["spawnOutside"] = {"x": venue["doorX"], "y": y - DOOR_SPAWN_OFFSET}
+    elif side == "east":
+        venue["doorX"] = x + w
+        venue["doorY"] = y + h // 2
+        venue["spawnOutside"] = {"x": x + w + DOOR_SPAWN_OFFSET, "y": venue["doorY"]}
+    elif side == "west":
+        venue["doorX"] = x
+        venue["doorY"] = y + h // 2
+        venue["spawnOutside"] = {"x": x - DOOR_SPAWN_OFFSET, "y": venue["doorY"]}
+    else:
+        venue["doorSide"] = "south"
+        venue["doorX"] = x + w // 2
+        venue["doorY"] = y + h
+        venue["spawnOutside"] = {"x": venue["doorX"], "y": y + h + DOOR_SPAWN_OFFSET}
 
 
 def _validate_interior(interior: Any, loc: str) -> List[ValidationIssue]:

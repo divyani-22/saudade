@@ -76,7 +76,10 @@ class VerifierAndSILoopTests(unittest.TestCase):
         self.assertEqual(edited["mood"], "lantern_evening")
         self.assertEqual(edited["venues"][0]["memory"]["keepsake"], "Cinnamon Star Cookie")
 
-        # Note HITL moved venue 0 without recomputing doorX/spawnOutside -> SI loop fixes synchronization!
+        # HITL moved venue 0: its door and outside spawn must follow the building.
+        moved = edited["venues"][0]
+        self.assertEqual(moved["doorY"], moved["y"] + moved["h"])
+        self.assertEqual(moved["doorX"], moved["x"] + moved["w"] // 2)
         res = run_si_loop(edited)
         self.assertTrue(res.converged)
         self.assertTrue(res.final_report.passed)
@@ -110,6 +113,27 @@ class VerifierAndSILoopTests(unittest.TestCase):
             self.assertEqual(res.iterations_used, 1)
             self.assertEqual(res.trace[-1].actions_taken, ["halted_non_spatial_violation"])
             self.assertIn(expected, [i.code for i in res.final_report.errors()])
+
+    def test_hitl_move_keeps_door_attached_to_venue(self) -> None:
+        spec = elicit_world_from_memory("Grandmother's mango orchard and lantern veranda.")
+        edited = apply_hitl_edits(spec, {"venues": {"0": {"y": 450}}})
+        venue = edited["venues"][0]
+        self.assertEqual(venue["doorY"], 600)
+        self.assertEqual(venue["spawnOutside"], {"x": venue["doorX"], "y": 632})
+        self.assertTrue(verify_world_spec(edited).passed)
+
+    def test_verifier_flags_and_si_loop_repairs_detached_door(self) -> None:
+        spec = elicit_world_from_memory("Grandmother's mango orchard and lantern veranda.")
+        detached = copy.deepcopy(spec)
+        # A hand-written move that forgets the door: walkable, but the door floats above the building.
+        detached["venues"][0]["y"] = 450
+
+        report = verify_world_spec(detached)
+        self.assertIn("DOOR_MISALIGNED", [i.code for i in report.errors()])
+
+        res = run_si_loop(detached)
+        self.assertTrue(res.converged)
+        self.assertIn("reset_door_spawn:" + detached["venues"][0]["id"], res.trace[0].actions_taken)
 
 
 if __name__ == "__main__":

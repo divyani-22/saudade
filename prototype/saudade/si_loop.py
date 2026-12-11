@@ -21,6 +21,7 @@ from .verifier import (
     rects_overlap_with_margin,
     verify_world_spec,
 )
+from .schema import sync_door_geometry
 
 
 @dataclass(frozen=True)
@@ -60,29 +61,6 @@ class SILoopResult:
         }
 
 
-def _recompute_door_geometry(venue: Dict[str, Any]) -> None:
-    """Keep doorX, doorY, and spawnOutside synchronized with venue AABB."""
-    side = venue.get("doorSide", "south")
-    x, y, w, h = venue["x"], venue["y"], venue["w"], venue["h"]
-    if side == "north":
-        venue["doorX"] = x + w // 2
-        venue["doorY"] = y
-        venue["spawnOutside"] = {"x": venue["doorX"], "y": y - 32}
-    elif side == "east":
-        venue["doorX"] = x + w
-        venue["doorY"] = y + h // 2
-        venue["spawnOutside"] = {"x": x + w + 32, "y": venue["doorY"]}
-    elif side == "west":
-        venue["doorX"] = x
-        venue["doorY"] = y + h // 2
-        venue["spawnOutside"] = {"x": x - 32, "y": venue["doorY"]}
-    else:
-        venue["doorSide"] = "south"
-        venue["doorX"] = x + w // 2
-        venue["doorY"] = y + h
-        venue["spawnOutside"] = {"x": venue["doorX"], "y": y + h + 32}
-
-
 def _find_free_slot(
     venue: Dict[str, Any],
     placed: List[Dict[str, Any]],
@@ -114,7 +92,7 @@ def _repair_once(spec: Dict[str, Any], report: VerificationReport) -> List[str]:
             clamped_y = max(48, min(int(height - v["h"] - 96), int(v["y"])))
             if clamped_x != v["x"] or clamped_y != v["y"]:
                 v["x"], v["y"] = clamped_x, clamped_y
-                _recompute_door_geometry(v)
+                sync_door_geometry(v)
                 actions.append(f"clamped_bounds:{v['id']}")
 
     if "VENUE_OVERLAP" in codes or "DOOR_UNREACHABLE" in codes:
@@ -124,16 +102,16 @@ def _repair_once(spec: Dict[str, Any], report: VerificationReport) -> List[str]:
             if conflict:
                 nx, ny = _find_free_slot(v, placed, width, height)
                 v["x"], v["y"] = nx, ny
-                _recompute_door_geometry(v)
+                sync_door_geometry(v)
                 actions.append(f"relocated_venue:{v['id']}->({nx},{ny})")
             placed.append(v)
 
-    if "DOOR_BLOCKED" in codes:
+    if "DOOR_BLOCKED" in codes or "DOOR_MISALIGNED" in codes:
         for issue in report.errors():
-            if issue.code == "DOOR_BLOCKED":
+            if issue.code in ("DOOR_BLOCKED", "DOOR_MISALIGNED"):
                 vid = issue.details.get("venue_id")
                 if vid in by_id:
-                    _recompute_door_geometry(by_id[vid])
+                    sync_door_geometry(by_id[vid])
                     actions.append(f"reset_door_spawn:{vid}")
 
     if "SPAWN_BLOCKED" in codes:

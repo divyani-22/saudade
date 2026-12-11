@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence
 
 from .guardrails import check_memory_safety
-from .schema import DEFAULT_WORLD_HEIGHT, DEFAULT_WORLD_WIDTH, SCHEMA_VERSION
+from .schema import DEFAULT_WORLD_HEIGHT, DEFAULT_WORLD_WIDTH, SCHEMA_VERSION, sync_door_geometry
 
 _IMAGINARY_KEYWORDS = re.compile(
     r"\b(mermaid|underwater|coral|kingdom|dragon|cloud|floating|starlight|magic|crystal|enchanted|space|moon|fairy)\b",
@@ -320,6 +320,12 @@ def apply_hitl_edits(spec: Dict[str, Any], edits: Dict[str, Any]) -> Dict[str, A
             for field_name in ("name", "proprietor", "greeting", "x", "y"):
                 if field_name in patch:
                     target_venue[field_name] = patch[field_name]
+            # Moving a venue must move its door and outside spawn with it, otherwise the
+            # player exits the building at its old location.
+            if ("x" in patch or "y" in patch) and all(
+                isinstance(target_venue.get(k), (int, float)) for k in ("x", "y", "w", "h")
+            ):
+                sync_door_geometry(target_venue)
             if "memory" in patch and isinstance(patch["memory"], dict):
                 target_venue.setdefault("memory", {}).update(patch["memory"])
 
