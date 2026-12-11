@@ -235,6 +235,26 @@ def _verify_venue_interior(venue: Dict[str, Any]) -> List[ValidationIssue]:
     return issues
 
 
+def _collect_world_text(spec: Dict[str, Any]) -> List[str]:
+    """Gather every human-authored string that ends up in the exported game.
+
+    HITL edits can change any of these, so all of them must pass the safety guardrail,
+    not only the fields produced by elicitation.
+    """
+    texts: List[str] = [spec["title"], spec["sourceSummary"]]
+    for v in spec["venues"]:
+        memory = v["memory"]
+        texts.extend([v["name"], v["proprietor"], v["greeting"], memory["title"], memory["caption"], memory["keepsake"]])
+    for cue in spec.get("imageCues") or []:
+        if not isinstance(cue, dict):
+            continue
+        texts.extend(str(cue.get(k) or "") for k in ("caption", "locationHint"))
+        tags = cue.get("tags") or []
+        if isinstance(tags, list):
+            texts.extend(str(t) for t in tags)
+    return [t for t in texts if t]
+
+
 def verify_world_spec(spec: Dict[str, Any]) -> VerificationReport:
     """Run full schema, safety, bounds, collision, and BFS playability verification."""
     issues = validate_world_structure(spec)
@@ -242,10 +262,7 @@ def verify_world_spec(spec: Dict[str, Any]) -> VerificationReport:
         return VerificationReport(passed=False, issues=issues, reachable_venues=[])
 
     # 1. Emotional safety checks across all embedded world text
-    text_fields = [spec["title"], spec["sourceSummary"]]
-    for v in spec["venues"]:
-        text_fields.extend([v["name"], v["greeting"], v["memory"]["title"], v["memory"]["caption"]])
-    safety = check_memory_safety(" ".join(text_fields))
+    safety = check_memory_safety(" ".join(_collect_world_text(spec)))
     if not safety.allowed:
         issues.append(
             ValidationIssue(

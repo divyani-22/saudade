@@ -135,6 +135,22 @@ class VerifierAndSILoopTests(unittest.TestCase):
         self.assertTrue(res.converged)
         self.assertIn("reset_door_spawn:" + detached["venues"][0]["id"], res.trace[0].actions_taken)
 
+    def test_safety_check_covers_every_exported_text_field(self) -> None:
+        spec = elicit_world_from_memory("Sunny seaside boardwalk with ice cream.")
+        cases = (
+            {"venues": {"0": {"proprietor": "The murder twins"}}},
+            {"venues": {"1": {"memory": {"keepsake": "Loaded pistol"}}}},
+        )
+        for edits in cases:
+            unsafe = apply_hitl_edits(spec, edits)
+            res = run_si_loop(unsafe)
+            self.assertFalse(res.converged, msg=f"Unsafe HITL edit passed: {edits}")
+            self.assertIn("SAFETY_VIOLATION", [i.code for i in res.final_report.errors()])
+
+        with_cue = copy.deepcopy(spec)
+        with_cue["imageCues"] = [{"filename": "a.jpg", "caption": "beach", "tags": ["grenade"], "locationHint": ""}]
+        self.assertIn("SAFETY_VIOLATION", [i.code for i in verify_world_spec(with_cue).errors()])
+
 
 if __name__ == "__main__":
     unittest.main()
